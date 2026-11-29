@@ -2,13 +2,14 @@
 
 MagicMirror² module for a Jeep Grand Cherokee 4xe. Uses the *existing, independently installed* `py-uconnect` CLI to read Stellantis cloud vehicle information. **No secrets in `config.js` or in this repository.**
 
-## v0.1 scope and safety
+## v0.2 dashboard
 
-- Shows HV battery percentage, charging state, plugged-in status and age of EV telemetry.
-- Optionally shows reported 12V system voltage (this is voltage, NOT 12V state of charge).
-- Flags stale or missing telemetry; a successful read does not imply the battery report is fresh.
+- Keeps a top-down Trailhawk 4xe outline fixed above rotating views for traction battery, charging, fuel, range, odometer and tire pressure.
+- With `show12v: true`, includes reported 12V charge and voltage when available. These readings describe the reported system state.
+- Pins explicit fresh charging faults, tire pressure warnings and low fuel reports in red above the rotating views. A newer, fresh, explicit normal report for the same condition clears the alert. Missing readings and repeat timestamps leave the alert in place. An expired alert stays pinned with a neutral “stale, unconfirmed” label while the dashboard is running. A mirror reload starts a new alert session.
+- Pins a separate red update failure message until a successful status read. The last available telemetry stays visible and ages using the original report timestamps.
 - Polls the **cached status API only**, every 30 minutes by default. The first module instance to connect sets the server-wide polling interval.
-- **Does NOT issue DEEPREFRESH or any remote commands.** This is intentional; first measure passive update cadence and 12V implications before adding a guarded refresh scheduler.
+- Uses cached reads exclusively. Automatic DEEPREFRESH and remote operations are unavailable.
 - Each mirror has its own credential file. Do not deploy to both mirrors until the Knightdale instance is verified.
 
 ## Prerequisites (Knightdale Pi)
@@ -55,7 +56,8 @@ Add this complete module block to the `modules` array of `~/MagicMirror/config/c
   config: {
     pollInterval: 30 * 60 * 1000,
     staleAfter: 2 * 60 * 60 * 1000,
-    show12v: false
+    rotateInterval: 8 * 1000,
+    show12v: true
   }
 },
 ```
@@ -64,19 +66,18 @@ For custom paths, set `MMM_JEEPACCESS_CREDENTIALS` and `MMM_JEEPACCESS_UCONNECT`
 
 Check configuration syntax with `node --check ~/MagicMirror/config/config.js`, restart the mirror using your normal process, then look for `Jeep 4xe`.
 
-To test the parser without touching the car: `npm test`.
+Run `npm test` to exercise parsing and dashboard rendering with synthetic data. Set `rotateInterval: 0` to hold the Electric view.
 
 ## Staleness and command safety
 
-The EV battery percentage comes from `evInfo.battery.stateOfCharge` and the EV freshness timestamp from `evInfo.timestamp`; the vehicle's regular `timestamp` can be fresh while the EV telemetry is months old. This module **always uses EV timestamps for age**.
+Electric data uses `evInfo.timestamp`. Fuel, tire, 12V and odometer data use the vehicle report timestamp. Each view displays its source report age. A missing or invalid timestamp makes that report stale. Missing or unsupported measurements are shown as dashes, and fully unavailable optional views are skipped.
 
-The status call is read-only. It does not wake the car, and it does not guarantee a fresh snapshot. If you want one confirmed deep refresh, use the CLI command we tested interactively with your Jeep PIN; don't automate it at short intervals. The module intentionally cannot receive the security PIN from the browser.
+The cached status call is read-only. Report timestamps can stay the same across multiple successful polls.
 
 `credentials.json` is read by the MagicMirror Node helper (server side only); it is mode-checked and never exposed to the client or logged. The client receives only the normalized status fields. Credentials are passed via environment to the existing `uconnect` executable, not as arguments. Avoid uploading `config.js`, environment dumps or terminal histories containing secrets.
 
 ## Limitations
 
 - Requires connected-services entitlement and Stellantis availability.
-- Polling does not update the car's remote data; a separate, explicitly enabled refresh mechanism will be needed for near-live monitoring while charging.
-- No remote unlock, start, location or other sensitive operations.
-- Version 0.1 uses one vehicle and credential file per MagicMirror server.
+- Update cadence depends on when the vehicle reports to Stellantis.
+- Each MagicMirror server uses one vehicle and credential file.
