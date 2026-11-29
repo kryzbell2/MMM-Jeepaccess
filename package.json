@@ -1,0 +1,8 @@
+{
+  "name": "mmm-jeepaccess",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MagicMirror module for Jeep 4xe battery telemetry via py-uconnect",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "engines": { "node": ">=18" }
+}
