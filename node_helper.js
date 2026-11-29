@@ -97,7 +97,12 @@ module.exports = NodeHelper.create({
           return;
         }
         try {
-          const status = normalizeStatus(JSON.parse(stdout));
+          const raw = JSON.parse(stdout);
+          const hasReport = [raw?.evInfo, raw?.vehicleInfo].some(section =>
+            section && typeof section === "object" && !Array.isArray(section)
+          );
+          if (!hasReport) throw new Error("Missing Jeep status report");
+          const status = normalizeStatus(raw);
           this.publish(inst, { status });
         } catch (_) {
           this.publish(inst, { error: "Jeep returned an unexpected status payload" });
