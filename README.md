@@ -2,12 +2,12 @@
 
 MagicMirror² module for a Jeep Grand Cherokee 4xe. Uses the *existing, independently installed* `py-uconnect` CLI to read Stellantis cloud vehicle information. **No secrets in `config.js` or in this repository.**
 
-## v0.3 dashboard
+## Dashboard
 
-- Keeps a top-down Trailhawk 4xe outline fixed above rotating telemetry. Reported tire pressures sit beside the corresponding wheels.
-- Adds Trip A and Trip B, fuel quantity and oil life remaining. Trip electric share uses reported electric and total distance when both have known units and the total is positive. Energy readings retain their reported units.
+- Keeps a top-down Trailhawk 4xe outline fixed above rotating telemetry. Fresh pressure at or above the configured threshold lights the corresponding tire green. Low pressure or an explicit Jeep tire warning lights that tire red and shows its reported pressure in PSI when available. Missing or stale tire data leaves the tire muted.
+- Rotates through Electric, fuel and mileage, and maintenance when available. Trip A and Trip B are optional. Trip electric share uses reported electric and total distance when both have known units and the total is positive. Energy readings retain their reported units.
 - With `show12v: true`, includes reported battery charge and system voltage. System voltage can reflect active charging. Optional history displays the change in reported charge since the previous report that included charge.
-- Pins explicit fresh charging faults, tire pressure warnings and low fuel reports in red above the rotating views. A newer, fresh, explicit normal report for the same condition clears the alert. Missing readings and repeat timestamps leave the alert in place. An expired alert stays pinned with a neutral “stale, unconfirmed” label while the dashboard is running. A mirror reload starts a new alert session.
+- Pins fresh charging faults, tire pressure warnings and low fuel reports in red above the rotating views. A tire warning stays pinned in red as the report ages. It clears on a newer, fresh pressure at or above the threshold, with an explicit warning-off flag if an OEM warning was active. Expired charging and fuel alerts stay pinned with a neutral “stale, unconfirmed” label. A mirror reload starts a new alert session.
 - Pins a separate red update failure message until a successful status read. The last available telemetry stays visible and ages using the original report timestamps.
 - Polls the **cached status API only**, every 30 minutes by default. The first module instance to connect sets the server-wide polling interval.
 - Uses cached reads exclusively. Automatic DEEPREFRESH and remote operations are unavailable.
@@ -59,8 +59,9 @@ Add this complete module block to the `modules` array of `~/MagicMirror/config/c
     staleAfter: 2 * 60 * 60 * 1000,
     rotateInterval: 8 * 1000,
     show12v: true,
+    showTrips: false,
     distanceUnit: "mi",
-    pressureUnit: "psi",
+    tirePressureThresholdPsi: 32,
     oilLifeAdvisoryBelow: null,
     battery12vAdvisoryBelow: null
   }
@@ -75,12 +76,19 @@ For custom paths, set `MMM_JEEPACCESS_CREDENTIALS` and `MMM_JEEPACCESS_UCONNECT`
 | `staleAfter` | Age when report data is marked stale, in milliseconds. Default two hours. |
 | `rotateInterval` | Time on each view in milliseconds. Default 8000. Use 0 to hold the Electric view. |
 | `show12v` | Include the 12V view when readings are available. Default false. |
+| `showTrips` | Include Trip A and Trip B when readings are available. Default false. |
 | `distanceUnit` | `"mi"` (default), `"km"`, or `"reported"`. Converts known distance units. |
-| `pressureUnit` | `"psi"` (default) or `"reported"`. Applies to wheel labels and the tire view. |
+| `tirePressureThresholdPsi` | Positive number in PSI. Default 32. A pressure strictly below this threshold triggers a tire warning. |
 | `oilLifeAdvisoryBelow` | Optional percentage threshold for fresh oil life readings. Default `null` (disabled). |
 | `battery12vAdvisoryBelow` | Optional percentage threshold for fresh 12V charge readings. Default `null` (disabled). |
 
 Oil life and 12V advisories appear in their respective views in amber. Low reported 12V charge alone does not establish a battery fault.
+
+### Upgrading from v0.3
+
+- Remove `pressureUnit` from your module config. Tire warning values are always shown in PSI, converted when the report uses kPa or bar.
+- Set `showTrips: true` to restore Trip A and Trip B. The Driving range and Tire pressure pages have been removed. Electric range, charging status and cable status remain on the Electric page.
+- Set `show12v: true` and use a positive `rotateInterval` to see the 12V page. Voltage comes from `vehicleInfo.ibs3_vbatt` when available, with `vehicleInfo.batteryInfo.batteryVoltage.value` as a fallback. Zero voltage is treated as unavailable. A reported 0% state of charge is displayed.
 
 Set `MMM_JEEPACCESS_12V_HISTORY=1` in the MagicMirror **server process environment** to opt in to 12V logging. The helper keeps up to 96 timestamped charge and voltage samples in private `battery-12v-history.json` beside the credentials file, with one sample per new vehicle report. The browser gets only the current readings and the charge change when available. Remove the environment variable to stop logging and remove the private history file separately if you want to clear it.
 
@@ -90,7 +98,7 @@ Run `npm test` to exercise parsing, private history and dashboard rendering with
 
 ## Staleness and command safety
 
-Electric and combined range data use `evInfo.timestamp`. Petrol range, fuel, tires, 12V, odometer, trips and maintenance use the general report timestamp. The dashboard displays age in minutes, hours or days and mutes stale measurements. A missing or invalid timestamp makes that report stale. Missing or unsupported measurements appear as dashes, and fully unavailable optional views are skipped. The EV gas-range row requires a reported EV gas range. The fuel view shows independently reported petrol range when available.
+Electric data uses `evInfo.timestamp`. Petrol range, fuel, tires, 12V, odometer, trips and maintenance use the general report timestamp. The dashboard displays age in minutes, hours or days and mutes stale measurements. A missing or invalid timestamp makes that report stale. Missing or unsupported telemetry values appear as dashes, and fully unavailable optional views are skipped.
 
 The cached status call is read-only. Report timestamps can stay the same across multiple successful polls.
 

@@ -7,19 +7,39 @@
 }
 
 .jeepAccess-diagram { position: relative; margin-bottom: 10px; }
-.jeepAccess-outline { display: block; margin: 0 auto; }
+.jeepAccess-vehicle { position: relative; width: 106px; margin: 0 auto; }
+.jeepAccess-outline { position: relative; display: block; }
 .jeepAccess-wheel {
+  position: absolute;
+  box-sizing: border-box;
+  width: 14px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: #606771;
+  background: #17191d;
+}
+.jeepAccess-wheel-normal, .jeepAccess-wheel-warning {
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.jeepAccess-wheel-normal { color: #57e68c; }
+.jeepAccess-wheel-warning { color: #ff6469; }
+.jeepAccess-wheel-FL, .jeepAccess-wheel-RL { left: 8px; }
+.jeepAccess-wheel-FR, .jeepAccess-wheel-RR { right: 8px; }
+.jeepAccess-wheel-FL, .jeepAccess-wheel-FR { top: 30px; height: 30px; }
+.jeepAccess-wheel-RL, .jeepAccess-wheel-RR { top: 157px; height: 32px; }
+.jeepAccess-pressure {
   position: absolute;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: #eee;
+  color: #ff9296;
   white-space: nowrap;
 }
-.jeepAccess-wheel-FL, .jeepAccess-wheel-RL { right: calc(50% + 49px); }
-.jeepAccess-wheel-FR, .jeepAccess-wheel-RR { left: calc(50% + 49px); }
-.jeepAccess-wheel-FL, .jeepAccess-wheel-FR { top: 36px; }
-.jeepAccess-wheel-RL, .jeepAccess-wheel-RR { top: 166px; }
-.jeepAccess-wheelStale, .jeepAccess-viewStale .jeepAccess-value { color: #949494; }
+.jeepAccess-pressure-FL, .jeepAccess-pressure-RL { right: calc(50% + 49px); }
+.jeepAccess-pressure-FR, .jeepAccess-pressure-RR { left: calc(50% + 49px); }
+.jeepAccess-pressure-FL, .jeepAccess-pressure-FR { top: 36px; }
+.jeepAccess-pressure-RL, .jeepAccess-pressure-RR { top: 166px; }
+.jeepAccess-viewStale .jeepAccess-value { color: #949494; }
 .jeepAccess-view { min-height: 126px; }
 .jeepAccess-title { color: #eee; font-size: 17px; font-weight: 600; }
 .jeepAccess-rows {
