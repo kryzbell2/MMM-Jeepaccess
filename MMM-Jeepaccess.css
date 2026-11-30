@@ -67,3 +67,26 @@
 }
 .jeepAccess-alert { color: #ff6469; background: #291518; }
 .jeepAccess-unconfirmed { color: #cbb591; background: #24211d; }
+
+
+/* Permanently visible high-voltage state of charge, centred on the cabin. */
+.jeepAccess-soc {
+  position: absolute;
+  z-index: 2;
+  top: 97px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 58px;
+  padding: 5px 3px;
+  border: 1px solid #657585;
+  border-radius: 7px;
+  background: rgba(10, 16, 23, 0.88);
+  color: #e9f2fa;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.jeepAccess-socStale { color: #949ba3; border-color: #50545a; }
