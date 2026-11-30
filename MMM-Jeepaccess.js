@@ -46,7 +46,7 @@ Module.register("MMM-Jeepaccess", {
     pollInterval: 30 * 60 * 1000,
     staleAfter: 2 * 60 * 60 * 1000,
     rotateInterval: 8000,
-    show12v: false,
+    show12v: true,
     showTrips: false,
     distanceUnit: "mi",
     tirePressureThresholdPsi: JEEP_TIRE_THRESHOLD_PSI,
@@ -164,7 +164,6 @@ Module.register("MMM-Jeepaccess", {
       ? JEEP_CHARGE_LABELS[status.chargingStatus] : "—";
     const views = [
       { title: "Electric", time: status.evTimestamp, rows: [
-        ["Battery", jeepValue(status.soc, "%")],
         ["Charging", charge],
         ["Cable", status.pluggedIn === true ? "Plugged in" : status.pluggedIn === false ? "Unplugged" : "—"],
         ["Electric range", measured(status.electricRange)],
@@ -244,6 +243,13 @@ Module.register("MMM-Jeepaccess", {
     outline.alt = "Jeep Grand Cherokee Trailhawk 4xe outline, front at top";
     outline.width = 106;
     outline.height = 216;
+
+    // Keep high-voltage battery state fixed inside the car as telemetry pages rotate.
+    const socFresh = this.isFresh(this.status?.evTimestamp, now);
+    const socLabel = Number.isFinite(this.status?.soc) ? jeepValue(this.status.soc, "%") : "—";
+    const soc = make("div", socFresh ? "jeepAccess-soc" : "jeepAccess-soc jeepAccess-socStale", socLabel, vehicle);
+    soc.setAttribute("role", "status");
+    soc.setAttribute("aria-label", `Traction battery: ${socLabel}${socFresh ? "" : " (stale or unavailable)"}`);
 
     const activeAlerts = [...this.alerts.values()].filter(alert => alert.active);
     if (this.readError || activeAlerts.length) {
