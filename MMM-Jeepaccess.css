@@ -68,12 +68,9 @@
 .jeepAccess-alert { color: #ff6469; background: #291518; }
 .jeepAccess-unconfirmed { color: #cbb591; background: #24211d; }
 
-
-/* Permanently visible high-voltage state of charge, centred on the cabin. */
-.jeepAccess-soc {
+.jeepAccess-soc, .jeepAccess-soc12v {
   position: absolute;
   z-index: 2;
-  top: 97px;
   left: 50%;
   transform: translateX(-50%);
   min-width: 58px;
@@ -82,11 +79,37 @@
   border-radius: 7px;
   background: rgba(10, 16, 23, 0.88);
   color: #e9f2fa;
-  font-size: 20px;
   font-weight: 700;
   line-height: 1;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
+.jeepAccess-soc { top: 91px; font-size: 20px; }
+.jeepAccess-soc12v { top: 125px; font-size: 12px; color: #bcc8d4; }
 .jeepAccess-socStale { color: #949ba3; border-color: #50545a; }
+
+.jeepAccess-plug {
+  position: absolute;
+  top: 98px;
+  right: calc(50% + 57px);
+  width: 16px;
+  height: 12px;
+  border-radius: 2px 2px 7px 7px;
+  background: currentColor;
+  color: #7d8793;
+}
+.jeepAccess-plug::before, .jeepAccess-plug::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+.jeepAccess-plug::before {
+  top: -6px;
+  left: 3px;
+  width: 3px;
+  height: 7px;
+  box-shadow: 7px 0 currentColor;
+}
+.jeepAccess-plug::after { top: 10px; left: 7px; width: 2px; height: 8px; }
+.jeepAccess-plug-charging { color: #69b9ff; }
+.jeepAccess-plug-complete { color: #57e68c; }
