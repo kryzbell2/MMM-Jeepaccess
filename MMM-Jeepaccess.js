@@ -18,12 +18,29 @@ const JEEP_WHEELS = Object.freeze({
   FL: "Front left", FR: "Front right", RL: "Rear left", RR: "Rear right",
 });
 
+function jeepReportAge(timestamp, now) {
+  if (!Number.isFinite(timestamp) || timestamp > now) return "No report time";
+  const minutes = Math.floor((now - timestamp) / 60000);
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  const days = Math.floor(minutes / 1440);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+function jeepValue(value, suffix = "", precision = 0) {
+  return Number.isFinite(value) ? `${Number(value.toFixed(precision))}${suffix}` : "—";
+}
+
 Module.register("MMM-Jeepaccess", {
   defaults: {
     pollInterval: 30 * 60 * 1000,
     staleAfter: 2 * 60 * 60 * 1000,
     rotateInterval: 8000,
     show12v: false,
+    distanceUnit: "mi",
+    pressureUnit: "psi",
+    oilLifeAdvisoryBelow: null,
+    battery12vAdvisoryBelow: null,
   },
 
   start() {
@@ -71,7 +88,7 @@ Module.register("MMM-Jeepaccess", {
       if (alert.active) timestamps.push(alert.timestamp);
     }
     return [this.status ? this.rotationStep(now) : 0, ...timestamps.map(timestamp => (
-      Number.isFinite(timestamp) ? [Math.floor((now - timestamp) / 60000), this.isFresh(timestamp, now)] : null
+      [jeepReportAge(timestamp, now), this.isFresh(timestamp, now)]
     ))].join("|");
   },
 
@@ -103,23 +120,36 @@ Module.register("MMM-Jeepaccess", {
     this.updateDom(0);
   },
 
-  telemetryViews(status) {
-    const value = (reading, unit = "", precision = 0) => Number.isFinite(reading)
-      ? `${Number(reading.toFixed(precision))}${unit}`
-      : "—";
-    const measured = reading => value(reading?.value, ` ${reading?.unit}`, 1);
+  formatMeasurement(reading) {
+    if (!reading) return "—";
+    const { unit, value } = reading;
+    if (unit === "km" && this.config.distanceUnit === "mi") return jeepValue(value / 1.609344, " mi", 1);
+    if (unit === "mi" && this.config.distanceUnit === "km") return jeepValue(value * 1.609344, " km", 1);
+    if (this.config.pressureUnit === "psi") {
+      if (unit === "kPa") return jeepValue(value / 6.894757293, " PSI", 1);
+      if (unit === "bar") return jeepValue(value * 100 / 6.894757293, " PSI", 1);
+    }
+    return jeepValue(value, ` ${unit === "psi" ? "PSI" : unit}`, 1);
+  },
+
+  telemetryViews(status, now) {
+    const measured = reading => this.formatMeasurement(reading);
+    const vehicleFresh = this.isFresh(status.vehicleTimestamp, now);
+    const below = (reading, limit) => vehicleFresh && Number.isFinite(reading)
+      && Number.isFinite(limit) && limit >= 0 && limit <= 100 && reading < limit;
     const charge = Object.hasOwn(JEEP_CHARGE_LABELS, status.chargingStatus)
       ? JEEP_CHARGE_LABELS[status.chargingStatus] : "—";
     const views = [
       { title: "Electric", time: status.evTimestamp, rows: [
-        ["Battery", value(status.soc, "%")],
+        ["Battery", jeepValue(status.soc, "%")],
         ["Charging", charge],
         ["Cable", status.pluggedIn === true ? "Plugged in" : status.pluggedIn === false ? "Unplugged" : "—"],
         ["Electric range", measured(status.electricRange)],
       ] },
       { title: "Fuel and mileage", time: status.vehicleTimestamp, rows: [
-        ["Fuel level", value(status.fuelPercent, "%")],
-        ["Fuel range", measured(status.fuelRange)],
+        ["Fuel level", jeepValue(status.fuelPercent, "%")],
+        ["Fuel quantity", measured(status.fuelQuantity)],
+        ["Petrol range", measured(status.fuelRange)],
         ["Odometer", measured(status.odometer)],
       ] },
       { title: "Driving range", time: status.evTimestamp, rows: [
@@ -130,11 +160,32 @@ Module.register("MMM-Jeepaccess", {
         .map(([position, label]) => [label, measured(status.tyres?.[position]?.pressure)]) },
     ];
     if (this.config.show12v) {
+      const delta = status.battery12vTrend;
+      const trend = Number.isFinite(delta)
+        ? `${delta > 0 ? "↑ +" : delta < 0 ? "↓ " : "→ "}${jeepValue(delta, " pp", 1)}` : "—";
       views.push({ title: "12V system", time: status.vehicleTimestamp, rows: [
-        ["Reported charge", value(status.battery12vSoc, "%")],
-        ["Voltage", value(status.battery12vVoltage, " V", 1)],
+        ["Reported charge", jeepValue(status.battery12vSoc, "%", 1)],
+        ["System voltage", jeepValue(status.battery12vVoltage, " V", 2)],
+        ...(Number.isFinite(delta) ? [["Charge vs. prior report", trend]] : []),
+      ], advisory: below(status.battery12vSoc, this.config.battery12vAdvisoryBelow)
+        ? "12V charge below configured level" : null });
+    }
+    for (const [key, title] of [["TripA", "Trip A"], ["TripB", "Trip B"]]) {
+      const trip = status.trips?.[key];
+      if (!trip) continue;
+      views.push({ title, time: status.vehicleTimestamp, rows: [
+        ["Total distance", measured(trip.total)],
+        ["Electric distance", measured(trip.electric)],
+        ["Hybrid distance", measured(trip.hybrid)],
+        ["Electric share", jeepValue(trip.electricPercent, "%", 1)],
+        ...(trip.averageEnergy ? [["Average energy", measured(trip.averageEnergy)]] : []),
+        ...(trip.energy ? [["Energy used", measured(trip.energy)]] : []),
       ] });
     }
+    views.push({ title: "Maintenance", time: status.vehicleTimestamp, rows: [
+      ["Oil life remaining", jeepValue(status.oilLife, "%")],
+    ], advisory: below(status.oilLife, this.config.oilLifeAdvisoryBelow)
+      ? "Oil life below configured level" : null });
     return views.filter((view, index) => index === 0 || view.rows.some(([, reading]) => reading !== "—"));
   },
 
@@ -151,11 +202,22 @@ Module.register("MMM-Jeepaccess", {
       return element;
     };
 
-    const outline = make("img", "jeepAccess-outline");
+    const diagram = make("div", "jeepAccess-diagram");
+    const outline = make("img", "jeepAccess-outline", "", diagram);
     outline.src = this.file("trailhawk.svg");
     outline.alt = "Jeep Grand Cherokee Trailhawk 4xe outline, front at top";
     outline.width = 106;
     outline.height = 216;
+    const vehicleFresh = this.isFresh(this.status?.vehicleTimestamp, now);
+    for (const [position, label] of Object.entries(JEEP_WHEELS)) {
+      const pressure = this.status?.tyres?.[position]?.pressure;
+      if (!pressure) continue;
+      const reading = this.formatMeasurement(pressure);
+      const marker = make("span", `jeepAccess-wheel jeepAccess-wheel-${position}`, reading, diagram);
+      if (!vehicleFresh) marker.className += " jeepAccess-wheelStale";
+      marker.title = `${label}: ${reading}${vehicleFresh ? "" : " · stale"}`;
+      marker.setAttribute("aria-label", marker.title);
+    }
 
     const activeAlerts = [...this.alerts.values()].filter(alert => alert.active);
     if (this.readError || activeAlerts.length) {
@@ -174,21 +236,19 @@ Module.register("MMM-Jeepaccess", {
       return wrapper;
     }
 
-    const views = this.telemetryViews(this.status);
+    const views = this.telemetryViews(this.status, now);
     const index = this.rotationStep(now) % views.length;
     const view = views[index];
-    const body = make("section", "jeepAccess-view");
+    const fresh = this.isFresh(view.time, now);
+    const body = make("section", fresh ? "jeepAccess-view" : "jeepAccess-view jeepAccess-viewStale");
     make("div", "jeepAccess-title", view.title, body);
     const rows = make("dl", "jeepAccess-rows", "", body);
     for (const [label, reading] of view.rows) {
       make("dt", "jeepAccess-label", label, rows);
       make("dd", "jeepAccess-value", reading, rows);
     }
-    const age = now - view.time;
-    const ageLabel = !Number.isFinite(view.time) || age < 0
-      ? "No report time"
-      : `${Math.floor(age / 60000)} min ago`;
-    const fresh = this.isFresh(view.time, now);
+    if (view.advisory) make("div", "jeepAccess-advisory", view.advisory, body);
+    const ageLabel = jeepReportAge(view.time, now);
     make("div", "jeepAccess-age", `${fresh ? "Reported" : "Stale ·"} ${ageLabel}`, body);
     return wrapper;
   },

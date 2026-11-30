@@ -14,7 +14,8 @@ function dashboard() {
   vm.runInNewContext(source, {
     Module: { register(name, definition) { module = definition; } },
     document: { createElement(tag) {
-      return { tag, children: [], appendChild(child) { this.children.push(child); } };
+      return { tag, children: [], appendChild(child) { this.children.push(child); },
+        setAttribute(name, value) { this[name] = value; } };
     } },
     Date: { now: () => now },
     setInterval: () => 1,
@@ -28,16 +29,18 @@ function dashboard() {
   module.start();
   return {
     advance(ms) { now += ms; },
-    report({ ev = now, vehicle = now, charge, tyre, ...options } = {}) {
+    configure(options) { Object.assign(module.config, options); },
+    report({ ev = now, vehicle = now, charge, tyre, battery12vTrend, ...options } = {}) {
       const status = normalizeStatus({
         timestamp: vehicle,
         evInfo: { timestamp: ev, battery: { stateOfCharge: 100, chargingStatus: charge } },
         vehicleInfo: {
           fuel: { fuelAmountLevel: 60 },
-          tyrePressure: [{ type: "FL", warning: tyre, pressure: { value: 36, unit: "psi" } }],
+          tyrePressure: [{ type: "FL", warning: tyre, pressure: { value: 265, unit: "kPa" } }],
           ...options,
         },
       }, now);
+      status.battery12vTrend = battery12vTrend;
       module.socketNotificationReceived("JEEP_STATUS", { status });
     },
     fail() { module.socketNotificationReceived("JEEP_STATUS", { error: "private details" }); },
@@ -51,7 +54,7 @@ function find(root, className) {
 
 test("keeps the outline and alert above changing telemetry, with an explicit red alert style", () => {
   const app = dashboard();
-  assert.equal(app.dom().children[0].src, "trailhawk.svg");
+  assert.equal(find(app.dom(), "jeepAccess-outline")[0].src, "trailhawk.svg");
   app.report({ charge: "CHARGING_FAULT", tyre: true, batteryInfo: { ibs3_soc: 62, ibs3_vbatt: 14.6 } });
   const first = app.dom();
   assert.equal(find(first, "jeepAccess-title")[0].textContent, "Electric");
@@ -67,6 +70,46 @@ test("keeps the outline and alert above changing telemetry, with an explicit red
   assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "12V system");
   assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["62%", "14.6 V"]);
   assert.match(readFileSync(require.resolve("../MMM-Jeepaccess.css"), "utf8"), /\.jeepAccess-alert \{ color: #ff6469/);
+});
+
+test("shows wheel-side PSI and consistent age labels for independently dated reports", () => {
+  const app = dashboard();
+  app.configure({ staleAfter: 7200000 });
+  app.report({ ev: initialTime - 58 * 60000, vehicle: initialTime - 4339 * 60000 });
+  assert.equal(find(app.dom(), "jeepAccess-age")[0].textContent, "Reported 58 min ago");
+  const marker = find(app.dom(), "jeepAccess-wheel jeepAccess-wheel-FL jeepAccess-wheelStale")[0];
+  assert.equal(marker.textContent, "38.4 PSI");
+  app.advance(1000);
+  assert.equal(find(app.dom(), "jeepAccess-age")[0].textContent, "Stale · 3 days ago");
+  app.advance(1000);
+  assert.equal(find(app.dom(), "jeepAccess-age")[0].textContent, "Stale · 3 days ago");
+});
+
+test("renders converted trip distances, a 12V trend and a separate maintenance advisory", () => {
+  const app = dashboard();
+  app.configure({ oilLifeAdvisoryBelow: 35, battery12vAdvisoryBelow: 60, staleAfter: 6000 });
+  app.report({
+    batteryInfo: { ibs3_soc: 56, ibs3_vbatt: 14.45 }, battery12vTrend: -6,
+    tripsInfo: { trips: [{ name: "TripA", totalDistance: { value: 16.09344, unit: "km" },
+      totalElectricDistance: { value: 5, unit: "mi" }, energyUsed: { value: 2, unit: "kWh" } }] },
+    oilLevel: { oilLevel: 31 }, oilPressure: 0, brakefluidlevelsts: 0,
+  });
+  app.advance(3000);
+  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["56%", "14.45 V", "↓ -6 pp"]);
+  assert.equal(find(app.dom(), "jeepAccess-advisory")[0].textContent, "12V charge below configured level");
+  app.advance(1000);
+  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["10 mi", "5 mi", "—", "50%", "2 kWh"]);
+  app.configure({ distanceUnit: "km", pressureUnit: "reported" });
+  assert.equal(find(app.dom(), "jeepAccess-value")[0].textContent, "16.1 km");
+  assert.equal(find(app.dom(), "jeepAccess-wheel jeepAccess-wheel-FL")[0].textContent, "265 kPa");
+  app.advance(1000);
+  assert.equal(find(app.dom(), "jeepAccess-value")[0].textContent, "31%");
+  assert.equal(find(app.dom(), "jeepAccess-advisory").length, 1);
+  assert.equal(find(app.dom(), "jeepAccess-alerts").length, 0);
+  app.advance(6000);
+  assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "Maintenance");
+  assert.equal(find(app.dom(), "jeepAccess-advisory").length, 0);
+  assert.equal(find(app.dom(), "jeepAccess-view jeepAccess-viewStale").length, 1);
 });
 
 test("requires newer fresh explicit evidence per alert and keeps expired alerts visible", () => {

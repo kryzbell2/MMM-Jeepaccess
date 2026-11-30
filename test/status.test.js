@@ -85,3 +85,35 @@ test("handles empty data", () => {
   assert.equal(status.soc, null);
   assert.equal(status.chargingStatus, null);
 });
+
+test("parses independent trips, reported fuel quantity and oil life without exposing diagnostic codes", () => {
+  const status = normalizeStatus({
+    evInfo: { battery: { totalRange: { value: 300, unit: "km" } } },
+    vehicleInfo: {
+      ibs3_soc: 56, ibs3_vbatt: 14.45,
+      fuel: { fuelAmount: { value: 25, unit: "liters" }, distanceToEmpty: { value: 200, unit: "km" } },
+      oilLevel: { oilLevel: 31 },
+      oilPressure: 0, brakefluidlevelsts: 0,
+      tripsInfo: { trips: [
+        { name: "TripA", totalDistance: { value: 100, unit: "km" },
+          totalElectricDistance: { value: 50, unit: "km" }, totalHybridDistance: 50, distanceUnit: "km",
+          averageEnergyUsed: { value: 20, unit: "kWh/100km" }, energyUsed: 7 },
+        { name: "TripB", totalDistance: { value: 0, unit: "mi" }, totalElectricDistance: 0, distanceUnit: "mi" },
+      ] },
+    },
+  });
+  assert.equal(status.battery12vSoc, 56);
+  assert.equal(status.battery12vVoltage, 14.45);
+  assert.deepEqual(status.fuelQuantity, { value: 25, unit: "L" });
+  assert.deepEqual(status.fuelRange, { value: 200, unit: "km" });
+  assert.deepEqual(status.totalRange, { value: 300, unit: "km" });
+  assert.equal(status.gasRange, null);
+  assert.equal(status.oilLife, 31);
+  assert.deepEqual(status.trips.TripA.hybrid, { value: 50, unit: "km" });
+  assert.equal(status.trips.TripA.electricPercent, 50);
+  assert.deepEqual(status.trips.TripA.averageEnergy, { value: 20, unit: "kWh/100km" });
+  assert.equal(status.trips.TripA.energy, null);
+  assert.equal(status.trips.TripB.electricPercent, null);
+  assert.equal(status.trips.TripB.total.value, 0);
+  assert.doesNotMatch(JSON.stringify(status), /oilPressure|brakefluidlevelsts/);
+});

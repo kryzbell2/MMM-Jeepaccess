@@ -6,7 +6,20 @@
   text-align: left;
 }
 
-.jeepAccess-outline { display: block; margin: 0 auto 10px; }
+.jeepAccess-diagram { position: relative; margin-bottom: 10px; }
+.jeepAccess-outline { display: block; margin: 0 auto; }
+.jeepAccess-wheel {
+  position: absolute;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #eee;
+  white-space: nowrap;
+}
+.jeepAccess-wheel-FL, .jeepAccess-wheel-RL { right: calc(50% + 49px); }
+.jeepAccess-wheel-FR, .jeepAccess-wheel-RR { left: calc(50% + 49px); }
+.jeepAccess-wheel-FL, .jeepAccess-wheel-FR { top: 36px; }
+.jeepAccess-wheel-RL, .jeepAccess-wheel-RR { top: 166px; }
+.jeepAccess-wheelStale, .jeepAccess-viewStale .jeepAccess-value { color: #949494; }
 .jeepAccess-view { min-height: 126px; }
 .jeepAccess-title { color: #eee; font-size: 17px; font-weight: 600; }
 .jeepAccess-rows {
@@ -18,6 +31,7 @@
 .jeepAccess-label { color: #aaa; }
 .jeepAccess-value { margin: 0; color: #eee; font-variant-numeric: tabular-nums; }
 .jeepAccess-age { color: #aaa; font-size: 13px; }
+.jeepAccess-advisory { color: #e2bc78; font-size: 13px; }
 
 .jeepAccess-alerts {
   display: grid;
