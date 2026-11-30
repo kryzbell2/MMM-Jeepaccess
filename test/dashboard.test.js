@@ -170,6 +170,7 @@ test("pins low-pressure warnings through missing and repeated reports until a ne
 
 test("omits trips by default, keeps Electric range, and renders 12V fallback with zero SOC when enabled", () => {
   const app = dashboard();
+  app.configure({ show12v: false });
   app.report({
     ibs3_vbatt: 0, ibs3_soc: 0, batteryInfo: { batteryVoltage: { value: 14.375 } },
     tripsInfo: { trips: [{ name: "TripA", distanceUnit: "mi", totalDistance: 20 }] },
@@ -196,4 +197,31 @@ test("stale and missing fields raise no vehicle alert and an API failure clears 
   assert.doesNotMatch(JSON.stringify(app.dom()), /private details/);
   app.report({});
   assert.equal(find(app.dom(), "jeepAccess-alerts").length, 0);
+});
+
+
+test("shows traction SOC inside the stationary Jeep and defaults to showing 12V telemetry", () => {
+  const app = dashboard();
+  app.report({ ibs3_soc: 56, ibs3_vbatt: 14.45 });
+  const initial = app.dom();
+  assert.equal(find(initial, "jeepAccess-soc")[0].textContent, "100%");
+  assert.equal(find(initial, "jeepAccess-soc")[0]["aria-label"], "Traction battery: 100%");
+  assert.equal(find(initial, "jeepAccess-label").some(node => node.textContent === "Battery"), false);
+  assert.equal(find(initial, "jeepAccess-title")[0].textContent, "Electric");
+  app.advance(2000);
+  const rotated = app.dom();
+  assert.equal(find(rotated, "jeepAccess-soc")[0].textContent, "100%");
+  assert.equal(find(rotated, "jeepAccess-title")[0].textContent, "12V system");
+  assert.deepEqual(find(rotated, "jeepAccess-value").map(node => node.textContent), ["56%", "14.45 V"]);
+  const css = readFileSync(require.resolve("../MMM-Jeepaccess.css"), "utf8");
+  assert.match(css, /\.jeepAccess-soc \{/);
+});
+
+test("missing or stale traction SOC is never presented as a fresh percentage", () => {
+  const app = dashboard();
+  assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0].textContent, "—");
+  app.report({});
+  app.advance(5000);
+  assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0].textContent, "100%");
+  assert.match(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0]["aria-label"], /stale/);
 });
