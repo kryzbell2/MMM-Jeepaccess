@@ -90,6 +90,14 @@ Oil life and 12V advisories appear in their respective views in amber. Low repor
 - Set `showTrips: true` to restore Trip A and Trip B. The Driving range and Tire pressure pages have been removed. Electric range, charging status and cable status remain on the Electric page.
 - Set `show12v: true` and use a positive `rotateInterval` to see the 12V page. Voltage comes from `vehicleInfo.ibs3_vbatt` when available, with `vehicleInfo.batteryInfo.batteryVoltage.value` as a fallback. Zero voltage is treated as unavailable. A reported 0% state of charge is displayed.
 
+For an existing Git checkout on the mirror, copy `update-mirror.sh` onto the Pi outside the module directory and run it after applying your desired settings from the config block above. It validates the config syntax, checks for local module changes, and updates to the published dashboard PR branch. It leaves your MagicMirror configuration and credential file intact.
+
+```bash
+bash update-mirror.sh
+```
+
+Pass your MagicMirror PM2 process name as the first argument to restart it after a successful update. Set `MAGICMIRROR_DIR` if your installation is outside `~/MagicMirror`.
+
 Set `MMM_JEEPACCESS_12V_HISTORY=1` in the MagicMirror **server process environment** to opt in to 12V logging. The helper keeps up to 96 timestamped charge and voltage samples in private `battery-12v-history.json` beside the credentials file, with one sample per new vehicle report. The browser gets only the current readings and the charge change when available. Remove the environment variable to stop logging and remove the private history file separately if you want to clear it.
 
 Check configuration syntax with `node --check ~/MagicMirror/config/config.js`, restart the mirror using your normal process, then look for `Jeep 4xe`.
