@@ -6,12 +6,16 @@ MagicMirror² module for a Jeep Grand Cherokee 4xe. Uses the *existing, independ
 
 - Keeps a top-down Trailhawk 4xe outline fixed above rotating telemetry. Fresh pressure at or above the configured threshold lights the corresponding tire green. Low pressure or an explicit Jeep tire warning lights that tire red and shows its reported pressure in PSI when available. Missing or stale tire data leaves the tire muted.
 - Rotates through Electric, fuel and mileage, and maintenance when available. Trip A and Trip B are optional. Trip electric share uses reported electric and total distance when both have known units and the total is positive. Energy readings retain their reported units.
-- With `show12v: true`, includes reported battery charge and system voltage. System voltage can reflect active charging. Optional history displays the change in reported charge since the previous report that included charge.
+- 12V monitoring is enabled by default (`show12v: true`); includes reported battery charge and system voltage. System voltage can reflect active charging. Optional history displays the change in reported charge since the previous report that included charge.
 - Pins fresh charging faults, tire pressure warnings and low fuel reports in red above the rotating views. A tire warning stays pinned in red as the report ages. It clears on a newer, fresh pressure at or above the threshold, with an explicit warning-off flag if an OEM warning was active. Expired charging and fuel alerts stay pinned with a neutral “stale, unconfirmed” label. A mirror reload starts a new alert session.
 - Pins a separate red update failure message until a successful status read. The last available telemetry stays visible and ages using the original report timestamps.
 - Polls the **cached status API only**, every 30 minutes by default. The first module instance to connect sets the server-wide polling interval.
 - Uses cached reads exclusively. Automatic DEEPREFRESH and remote operations are unavailable.
 - Each mirror has its own credential file. Do not deploy to both mirrors until the Knightdale instance is verified.
+
+The high-voltage battery percentage is now fixed inside the car outline rather than repeated on the rotating Electric page. The Electric page retains charging, cable and electric-range details.
+
+**12V troubleshooting:** If 12V values remain hidden after upgrading, check the *active* MagicMirror `config.js` for `show12v: false` (the original Knightdale config had it). Change it to `true` and restart MagicMirror; `show12v` is no longer disabled by default, but an explicit `false` still overrides it. The parsed live sources are `vehicleInfo.ibs3_soc` (reported 12V charge) and `vehicleInfo.ibs3_vbatt` (voltage), with fallback `vehicleInfo.batteryInfo.batteryVoltage.value`. A `rotateInterval: 0` configuration holds the Electric page and prevents the 12V page from appearing.
 
 ## Prerequisites (Knightdale Pi)
 
@@ -75,7 +79,7 @@ For custom paths, set `MMM_JEEPACCESS_CREDENTIALS` and `MMM_JEEPACCESS_UCONNECT`
 | `pollInterval` | Cached API poll interval in milliseconds. Default 30 minutes. |
 | `staleAfter` | Age when report data is marked stale, in milliseconds. Default two hours. |
 | `rotateInterval` | Time on each view in milliseconds. Default 8000. Use 0 to hold the Electric view. |
-| `show12v` | Include the 12V view when readings are available. Default false. |
+| `show12v` | Include the 12V view when readings are available. Default true. Existing `show12v: false` overrides the new default. |
 | `showTrips` | Include Trip A and Trip B when readings are available. Default false. |
 | `distanceUnit` | `"mi"` (default), `"km"`, or `"reported"`. Converts known distance units. |
 | `tirePressureThresholdPsi` | Positive number in PSI. Default 32. A pressure strictly below this threshold triggers a tire warning. |
