@@ -86,6 +86,22 @@ test("handles empty data", () => {
   assert.equal(status.chargingStatus, null);
 });
 
+test("prefers live IBS voltage, falls back to a positive battery voltage, and preserves zero charge", () => {
+  const vehicleInfo = {
+    ibs3_vbatt: 14.45, ibs3_soc: 56,
+    batteryInfo: { batteryVoltage: { value: 14.375 }, batteryStateOfCharge: { value: 0 } },
+  };
+  const primary = normalizeStatus({ vehicleInfo });
+  assert.equal(primary.battery12vVoltage, 14.45);
+  assert.equal(primary.battery12vSoc, 56);
+  const fallback = normalizeStatus({ vehicleInfo: { ...vehicleInfo, ibs3_vbatt: 0, ibs3_soc: "null" } });
+  assert.equal(fallback.battery12vVoltage, 14.375);
+  assert.equal(fallback.battery12vSoc, 0);
+  const unavailable = normalizeStatus({ vehicleInfo: { ibs3_vbatt: 0 } });
+  assert.equal(unavailable.battery12vVoltage, null);
+  assert.equal(unavailable.battery12vSoc, null);
+});
+
 test("parses independent trips, reported fuel quantity and oil life without exposing diagnostic codes", () => {
   const status = normalizeStatus({
     evInfo: { battery: { totalRange: { value: 300, unit: "km" } } },

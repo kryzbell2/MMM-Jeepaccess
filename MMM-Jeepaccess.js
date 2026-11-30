@@ -17,6 +17,16 @@ const JEEP_CHARGE_FAULTS = new Set(["ERROR", "FAULT", "CHARGING_ERROR", "CHARGIN
 const JEEP_WHEELS = Object.freeze({
   FL: "Front left", FR: "Front right", RL: "Rear left", RR: "Rear right",
 });
+const JEEP_TIRE_THRESHOLD_PSI = 32;
+const JEEP_KPA_PER_PSI = 6.894757293;
+
+function jeepPressurePsi(pressure) {
+  if (!Number.isFinite(pressure?.value) || pressure.value < 0) return null;
+  if (pressure.unit === "psi") return pressure.value;
+  if (pressure.unit === "kPa") return pressure.value / JEEP_KPA_PER_PSI;
+  if (pressure.unit === "bar") return pressure.value * 100 / JEEP_KPA_PER_PSI;
+  return null;
+}
 
 function jeepReportAge(timestamp, now) {
   if (!Number.isFinite(timestamp) || timestamp > now) return "No report time";
@@ -37,8 +47,9 @@ Module.register("MMM-Jeepaccess", {
     staleAfter: 2 * 60 * 60 * 1000,
     rotateInterval: 8000,
     show12v: false,
+    showTrips: false,
     distanceUnit: "mi",
-    pressureUnit: "psi",
+    tirePressureThresholdPsi: JEEP_TIRE_THRESHOLD_PSI,
     oilLifeAdvisoryBelow: null,
     battery12vAdvisoryBelow: null,
   },
@@ -99,6 +110,23 @@ Module.register("MMM-Jeepaccess", {
     this.alerts.set(key, { label, active, timestamp });
   },
 
+  recordTireAlert(position, label, tire, timestamp, now) {
+    if (!this.isFresh(timestamp, now)) return;
+    const previous = this.alerts.get(position);
+    if (previous && timestamp <= previous.timestamp) return;
+    const psi = jeepPressurePsi(tire?.pressure);
+    const configured = this.config.tirePressureThresholdPsi;
+    const threshold = Number.isFinite(configured) && configured > 0 ? configured : JEEP_TIRE_THRESHOLD_PSI;
+    const oemWarning = tire?.warning ?? previous?.oemWarning ?? false;
+    const low = psi !== null && psi < threshold;
+    if (psi === null && tire?.warning !== true) return;
+    if (previous?.oemWarning && tire?.warning == null && !low) return;
+    this.alerts.set(position, {
+      label: `${label} tire pressure warning`, active: oemWarning || low, timestamp,
+      oemWarning, tire: true, psi, reportedWarning: tire?.warning,
+    });
+  },
+
   socketNotificationReceived(notification, payload) {
     if (notification !== "JEEP_STATUS" || !payload) return;
     const now = Date.now();
@@ -110,8 +138,7 @@ Module.register("MMM-Jeepaccess", {
         knownState ? JEEP_CHARGE_FAULTS.has(chargeState) : null, status.evTimestamp, now);
       this.recordAlert("fuel", "Low fuel reported", status.fuelLow, status.vehicleTimestamp, now);
       for (const [position, label] of Object.entries(JEEP_WHEELS)) {
-        this.recordAlert(position, `${label} tire pressure warning`,
-          status.tyres?.[position]?.warning, status.vehicleTimestamp, now);
+        this.recordTireAlert(position, label, status.tyres?.[position], status.vehicleTimestamp, now);
       }
       this.status = status;
       this.readError = false;
@@ -125,11 +152,7 @@ Module.register("MMM-Jeepaccess", {
     const { unit, value } = reading;
     if (unit === "km" && this.config.distanceUnit === "mi") return jeepValue(value / 1.609344, " mi", 1);
     if (unit === "mi" && this.config.distanceUnit === "km") return jeepValue(value * 1.609344, " km", 1);
-    if (this.config.pressureUnit === "psi") {
-      if (unit === "kPa") return jeepValue(value / 6.894757293, " PSI", 1);
-      if (unit === "bar") return jeepValue(value * 100 / 6.894757293, " PSI", 1);
-    }
-    return jeepValue(value, ` ${unit === "psi" ? "PSI" : unit}`, 1);
+    return jeepValue(value, ` ${unit}`, 1);
   },
 
   telemetryViews(status, now) {
@@ -152,12 +175,6 @@ Module.register("MMM-Jeepaccess", {
         ["Petrol range", measured(status.fuelRange)],
         ["Odometer", measured(status.odometer)],
       ] },
-      { title: "Driving range", time: status.evTimestamp, rows: [
-        ["Gas range", measured(status.gasRange)],
-        ["Combined range", measured(status.totalRange)],
-      ] },
-      { title: "Tire pressure", time: status.vehicleTimestamp, rows: Object.entries(JEEP_WHEELS)
-        .map(([position, label]) => [label, measured(status.tyres?.[position]?.pressure)]) },
     ];
     if (this.config.show12v) {
       const delta = status.battery12vTrend;
@@ -170,7 +187,8 @@ Module.register("MMM-Jeepaccess", {
       ], advisory: below(status.battery12vSoc, this.config.battery12vAdvisoryBelow)
         ? "12V charge below configured level" : null });
     }
-    for (const [key, title] of [["TripA", "Trip A"], ["TripB", "Trip B"]]) {
+    const tripViews = this.config.showTrips === true ? [["TripA", "Trip A"], ["TripB", "Trip B"]] : [];
+    for (const [key, title] of tripViews) {
       const trip = status.trips?.[key];
       if (!trip) continue;
       views.push({ title, time: status.vehicleTimestamp, rows: [
@@ -203,21 +221,29 @@ Module.register("MMM-Jeepaccess", {
     };
 
     const diagram = make("div", "jeepAccess-diagram");
-    const outline = make("img", "jeepAccess-outline", "", diagram);
+    const vehicle = make("div", "jeepAccess-vehicle", "", diagram);
+    const timestamp = this.status?.vehicleTimestamp;
+    const vehicleFresh = this.isFresh(timestamp, now);
+    for (const [position, label] of Object.entries(JEEP_WHEELS)) {
+      const tire = this.status?.tyres?.[position];
+      const psi = jeepPressurePsi(tire?.pressure);
+      const alert = this.alerts.get(position);
+      let state = "unknown";
+      if (vehicleFresh && alert?.timestamp === timestamp && alert.psi === psi && alert.reportedWarning === tire?.warning) {
+        state = alert.active ? "warning" : "normal";
+      }
+      const wheel = make("span", `jeepAccess-wheel jeepAccess-wheel-${position} jeepAccess-wheel-${state}`, "", vehicle);
+      wheel.setAttribute("role", "img");
+      wheel.setAttribute("aria-label", `${label} tire: ${state}`);
+      if (state === "warning" && psi !== null) {
+        make("span", `jeepAccess-pressure jeepAccess-pressure-${position}`, jeepValue(psi, " PSI", 1), diagram);
+      }
+    }
+    const outline = make("img", "jeepAccess-outline", "", vehicle);
     outline.src = this.file("trailhawk.svg");
     outline.alt = "Jeep Grand Cherokee Trailhawk 4xe outline, front at top";
     outline.width = 106;
     outline.height = 216;
-    const vehicleFresh = this.isFresh(this.status?.vehicleTimestamp, now);
-    for (const [position, label] of Object.entries(JEEP_WHEELS)) {
-      const pressure = this.status?.tyres?.[position]?.pressure;
-      if (!pressure) continue;
-      const reading = this.formatMeasurement(pressure);
-      const marker = make("span", `jeepAccess-wheel jeepAccess-wheel-${position}`, reading, diagram);
-      if (!vehicleFresh) marker.className += " jeepAccess-wheelStale";
-      marker.title = `${label}: ${reading}${vehicleFresh ? "" : " · stale"}`;
-      marker.setAttribute("aria-label", marker.title);
-    }
 
     const activeAlerts = [...this.alerts.values()].filter(alert => alert.active);
     if (this.readError || activeAlerts.length) {
@@ -226,6 +252,9 @@ Module.register("MMM-Jeepaccess", {
       for (const alert of activeAlerts) {
         if (this.isFresh(alert.timestamp, now)) {
           make("li", "jeepAccess-alert", alert.label, panel);
+        } else if (alert.tire) {
+          const lastPressure = alert.psi === null ? "" : ` · last reading ${jeepValue(alert.psi, " PSI", 1)}`;
+          make("li", "jeepAccess-alert", `${alert.label} · stale (${jeepReportAge(alert.timestamp, now)})${lastPressure}`, panel);
         } else {
           make("li", "jeepAccess-unconfirmed", `${alert.label} · stale, unconfirmed`, panel);
         }
