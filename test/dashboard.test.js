@@ -30,10 +30,10 @@ function dashboard() {
   return {
     advance(ms) { now += ms; },
     configure(options) { Object.assign(module.config, options); },
-    report({ ev = now, vehicle = now, charge, tyre, battery12vTrend, ...options } = {}) {
+    report({ ev = now, vehicle = now, charge, pluggedIn, tyre, battery12vTrend, ...options } = {}) {
       const status = normalizeStatus({
         timestamp: vehicle,
-        evInfo: { timestamp: ev, battery: { stateOfCharge: 100, chargingStatus: charge } },
+        evInfo: { timestamp: ev, battery: { stateOfCharge: 100, chargingStatus: charge, plugInStatus: pluggedIn } },
         vehicleInfo: {
           fuel: { fuelAmountLevel: 60 },
           tyrePressure: [{ type: "FL", warning: tyre, pressure: { value: 265, unit: "kPa" } }],
@@ -45,6 +45,7 @@ function dashboard() {
     },
     fail() { module.socketNotificationReceived("JEEP_STATUS", { error: "private details" }); },
     dom: () => module.getDom(),
+    needsRedraw: () => module.redrawKey(now) !== module.lastRedrawKey,
   };
 }
 
@@ -67,7 +68,7 @@ test("keeps the outline and alert above changing telemetry, with an explicit red
   assert.equal(find(second, "jeepAccess-title")[0].textContent, "Fuel and mileage");
   app.advance(1000);
   assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "12V system");
-  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["62%", "14.6 V"]);
+  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["14.6 V"]);
   assert.match(readFileSync(require.resolve("../MMM-Jeepaccess.css"), "utf8"), /\.jeepAccess-alert \{ color: #ff6469/);
 });
 
@@ -94,7 +95,7 @@ test("renders converted trip distances, a 12V trend and a separate maintenance a
     oilLevel: { oilLevel: 31 }, oilPressure: 0, brakefluidlevelsts: 0,
   });
   app.advance(2000);
-  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["56%", "14.45 V", "↓ -6 pp"]);
+  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["14.45 V", "↓ -6 pp"]);
   assert.equal(find(app.dom(), "jeepAccess-advisory")[0].textContent, "12V charge below configured level");
   app.advance(1000);
   assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["10 mi", "5 mi", "—", "50%", "2 kWh"]);
@@ -113,6 +114,7 @@ test("renders converted trip distances, a 12V trend and a separate maintenance a
 
 test("requires newer fresh explicit evidence per alert and keeps expired alerts visible", () => {
   const app = dashboard();
+  app.configure({ tireStaleAfter: 4000 });
   app.report({ charge: "CHARGING_ERROR", tyre: true });
   app.advance(1000);
   app.report({ charge: "CHARGE_COMPLETE", ev: initialTime, tyre: null });
@@ -153,6 +155,7 @@ test("lights each tire from fresh pressure and OEM warnings, showing PSI only on
 
 test("pins low-pressure warnings through missing and repeated reports until a newer normal pressure", () => {
   const app = dashboard();
+  app.configure({ tireStaleAfter: 4000 });
   const pressure = value => [{ type: "FR", warning: false, pressure: { value, unit: "psi" } }];
   app.report({ tyrePressure: pressure(31.9) });
   app.report({ tyrePressure: pressure(32) });
@@ -180,7 +183,7 @@ test("omits trips by default, keeps Electric range, and renders 12V fallback wit
   assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "Electric");
   app.configure({ show12v: true });
   assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "12V system");
-  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["0%", "14.38 V"]);
+  assert.deepEqual(find(app.dom(), "jeepAccess-value").map(node => node.textContent), ["14.38 V"]);
   app.advance(1000);
   assert.equal(find(app.dom(), "jeepAccess-title")[0].textContent, "Electric");
   app.configure({ showTrips: true });
@@ -212,7 +215,7 @@ test("shows traction SOC inside the stationary Jeep and defaults to showing 12V 
   const rotated = app.dom();
   assert.equal(find(rotated, "jeepAccess-soc")[0].textContent, "100%");
   assert.equal(find(rotated, "jeepAccess-title")[0].textContent, "12V system");
-  assert.deepEqual(find(rotated, "jeepAccess-value").map(node => node.textContent), ["56%", "14.45 V"]);
+  assert.deepEqual(find(rotated, "jeepAccess-value").map(node => node.textContent), ["14.45 V"]);
   const css = readFileSync(require.resolve("../MMM-Jeepaccess.css"), "utf8");
   assert.match(css, /\.jeepAccess-soc \{/);
 });
@@ -222,6 +225,58 @@ test("missing or stale traction SOC is never presented as a fresh percentage", (
   assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0].textContent, "—");
   app.report({});
   app.advance(5000);
-  assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0].textContent, "100%");
-  assert.match(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0]["aria-label"], /stale/);
+  assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0].textContent, "—");
+  assert.equal(find(app.dom(), "jeepAccess-soc jeepAccess-socStale")[0]["aria-label"], "Traction battery: unknown");
+});
+
+test("shows fixed IBS3 charge with the details page disabled and uses its own report age", () => {
+  const app = dashboard();
+  app.configure({ show12v: false });
+  app.report({ ibs3_soc: { value: "0" }, batteryInfo: { ibs3_soc: 55 } });
+  assert.equal(find(app.dom(), "jeepAccess-soc12v")[0].textContent, "12V 0%");
+  app.advance(1000);
+  assert.equal(find(app.dom(), "jeepAccess-soc12v")[0].textContent, "12V 0%");
+  app.report({ vehicle: initialTime - 4000, ibs3_soc: 64 });
+  assert.equal(find(app.dom(), "jeepAccess-soc12v jeepAccess-socStale")[0].textContent, "12V —");
+  assert.equal(find(app.dom(), "jeepAccess-soc")[0].textContent, "100%");
+  app.report({ ibs3_soc: "null", batteryInfo: { batteryStateOfCharge: 55 } });
+  assert.equal(find(app.dom(), "jeepAccess-soc12v jeepAccess-socStale")[0].textContent, "12V —");
+});
+
+test("gates the persistent plug colors on both EV fields and EV freshness", () => {
+  const app = dashboard();
+  for (const [pluggedIn, charge, color, label] of [
+    [false, "CHARGING", "muted", "Unplugged"],
+    ["true", "CHARGING", "charging", "Plugged in · Charging"],
+    [true, "CHARGE_COMPLETE", "complete", "Plugged in · Charge complete"],
+    [true, "NOT_CHARGING", "muted", "Plugged in · Not charging"],
+    [undefined, "CHARGE_COMPLETE", "muted", "Plug status unknown"],
+    [true, "CHARGE_COMPLETE", "complete", "Plugged in · Charge complete"],
+  ]) {
+    app.report({ pluggedIn, charge });
+    assert.equal(find(app.dom(), `jeepAccess-plug jeepAccess-plug-${color}`)[0]["aria-label"], label);
+  }
+  assert.deepEqual(find(app.dom(), "jeepAccess-label").map(node => node.textContent), ["Electric range"]);
+  app.advance(1000);
+  assert.equal(find(app.dom(), "jeepAccess-plug jeepAccess-plug-complete").length, 1);
+  app.advance(4000);
+  assert.equal(find(app.dom(), "jeepAccess-plug jeepAccess-plug-muted")[0]["aria-label"], "Plug status unknown");
+});
+
+test("expires tires independently at 24 hours and redraws even with rotation disabled", () => {
+  const app = dashboard();
+  app.configure({ rotateInterval: 0 });
+  app.report({ vehicle: initialTime - 24 * 60 * 60 * 1000, tyrePressure: [
+    { type: "FL", warning: true, pressure: { value: 31, unit: "psi" } },
+    { type: "FR", pressure: { value: 35, unit: "psi" } },
+  ] });
+  assert.equal(find(app.dom(), "jeepAccess-wheel jeepAccess-wheel-FR jeepAccess-wheel-normal").length, 1);
+  assert.equal(find(app.dom(), "jeepAccess-pressure jeepAccess-pressure-FL")[0].textContent, "31 PSI");
+  app.advance(1000);
+  assert.ok(app.needsRedraw());
+  const dom = app.dom();
+  assert.equal(find(dom, "jeepAccess-wheel jeepAccess-wheel-FL jeepAccess-wheel-unknown").length, 1);
+  assert.equal(find(dom, "jeepAccess-wheel jeepAccess-wheel-FR jeepAccess-wheel-unknown").length, 1);
+  assert.match(find(dom, "jeepAccess-alert")[0].textContent, /Front left.*stale/);
+  assert.doesNotMatch(JSON.stringify(dom), /PSI/);
 });

@@ -45,6 +45,7 @@ Module.register("MMM-Jeepaccess", {
   defaults: {
     pollInterval: 30 * 60 * 1000,
     staleAfter: 2 * 60 * 60 * 1000,
+    tireStaleAfter: 24 * 60 * 60 * 1000,
     rotateInterval: 8000,
     show12v: true,
     showTrips: false,
@@ -84,8 +85,8 @@ Module.register("MMM-Jeepaccess", {
 
   getStyles() { return ["MMM-Jeepaccess.css"]; },
 
-  isFresh(timestamp, now) {
-    return Number.isFinite(timestamp) && timestamp <= now && now - timestamp <= this.config.staleAfter;
+  isFresh(timestamp, now, maxAge = this.config.staleAfter) {
+    return Number.isFinite(timestamp) && timestamp <= now && now - timestamp <= maxAge;
   },
 
   rotationStep(now) {
@@ -94,12 +95,13 @@ Module.register("MMM-Jeepaccess", {
   },
 
   redrawKey(now) {
-    const timestamps = [this.status?.evTimestamp, this.status?.vehicleTimestamp];
+    const vehicleTime = this.status?.vehicleTimestamp;
+    const reports = [[this.status?.evTimestamp], [vehicleTime], [vehicleTime, this.config.tireStaleAfter]];
     for (const alert of this.alerts.values()) {
-      if (alert.active) timestamps.push(alert.timestamp);
+      if (alert.active) reports.push([alert.timestamp, alert.tire ? this.config.tireStaleAfter : undefined]);
     }
-    return [this.status ? this.rotationStep(now) : 0, ...timestamps.map(timestamp => (
-      [jeepReportAge(timestamp, now), this.isFresh(timestamp, now)]
+    return [this.status ? this.rotationStep(now) : 0, ...reports.map(([timestamp, maxAge]) => (
+      [jeepReportAge(timestamp, now), this.isFresh(timestamp, now, maxAge)]
     ))].join("|");
   },
 
@@ -111,7 +113,7 @@ Module.register("MMM-Jeepaccess", {
   },
 
   recordTireAlert(position, label, tire, timestamp, now) {
-    if (!this.isFresh(timestamp, now)) return;
+    if (!this.isFresh(timestamp, now, this.config.tireStaleAfter)) return;
     const previous = this.alerts.get(position);
     if (previous && timestamp <= previous.timestamp) return;
     const psi = jeepPressurePsi(tire?.pressure);
@@ -160,12 +162,8 @@ Module.register("MMM-Jeepaccess", {
     const vehicleFresh = this.isFresh(status.vehicleTimestamp, now);
     const below = (reading, limit) => vehicleFresh && Number.isFinite(reading)
       && Number.isFinite(limit) && limit >= 0 && limit <= 100 && reading < limit;
-    const charge = Object.hasOwn(JEEP_CHARGE_LABELS, status.chargingStatus)
-      ? JEEP_CHARGE_LABELS[status.chargingStatus] : "—";
     const views = [
       { title: "Electric", time: status.evTimestamp, rows: [
-        ["Charging", charge],
-        ["Cable", status.pluggedIn === true ? "Plugged in" : status.pluggedIn === false ? "Unplugged" : "—"],
         ["Electric range", measured(status.electricRange)],
       ] },
       { title: "Fuel and mileage", time: status.vehicleTimestamp, rows: [
@@ -180,7 +178,6 @@ Module.register("MMM-Jeepaccess", {
       const trend = Number.isFinite(delta)
         ? `${delta > 0 ? "↑ +" : delta < 0 ? "↓ " : "→ "}${jeepValue(delta, " pp", 1)}` : "—";
       views.push({ title: "12V system", time: status.vehicleTimestamp, rows: [
-        ["Reported charge", jeepValue(status.battery12vSoc, "%", 1)],
         ["System voltage", jeepValue(status.battery12vVoltage, " V", 2)],
         ...(Number.isFinite(delta) ? [["Charge vs. prior report", trend]] : []),
       ], advisory: below(status.battery12vSoc, this.config.battery12vAdvisoryBelow)
@@ -203,7 +200,7 @@ Module.register("MMM-Jeepaccess", {
       ["Oil life remaining", jeepValue(status.oilLife, "%")],
     ], advisory: below(status.oilLife, this.config.oilLifeAdvisoryBelow)
       ? "Oil life below configured level" : null });
-    return views.filter((view, index) => index === 0 || view.rows.some(([, reading]) => reading !== "—"));
+    return views.filter((view, index) => index === 0 || view.advisory || view.rows.some(([, reading]) => reading !== "—"));
   },
 
   getDom() {
@@ -222,13 +219,13 @@ Module.register("MMM-Jeepaccess", {
     const diagram = make("div", "jeepAccess-diagram");
     const vehicle = make("div", "jeepAccess-vehicle", "", diagram);
     const timestamp = this.status?.vehicleTimestamp;
-    const vehicleFresh = this.isFresh(timestamp, now);
+    const tireFresh = this.isFresh(timestamp, now, this.config.tireStaleAfter);
     for (const [position, label] of Object.entries(JEEP_WHEELS)) {
       const tire = this.status?.tyres?.[position];
       const psi = jeepPressurePsi(tire?.pressure);
       const alert = this.alerts.get(position);
       let state = "unknown";
-      if (vehicleFresh && alert?.timestamp === timestamp && alert.psi === psi && alert.reportedWarning === tire?.warning) {
+      if (tireFresh && alert?.timestamp === timestamp && alert.psi === psi && alert.reportedWarning === tire?.warning) {
         state = alert.active ? "warning" : "normal";
       }
       const wheel = make("span", `jeepAccess-wheel jeepAccess-wheel-${position} jeepAccess-wheel-${state}`, "", vehicle);
@@ -244,23 +241,42 @@ Module.register("MMM-Jeepaccess", {
     outline.width = 106;
     outline.height = 216;
 
-    // Keep high-voltage battery state fixed inside the car as telemetry pages rotate.
-    const socFresh = this.isFresh(this.status?.evTimestamp, now);
-    const socLabel = Number.isFinite(this.status?.soc) ? jeepValue(this.status.soc, "%") : "—";
-    const soc = make("div", socFresh ? "jeepAccess-soc" : "jeepAccess-soc jeepAccess-socStale", socLabel, vehicle);
-    soc.setAttribute("role", "status");
-    soc.setAttribute("aria-label", `Traction battery: ${socLabel}${socFresh ? "" : " (stale or unavailable)"}`);
+    const evFresh = this.isFresh(this.status?.evTimestamp, now);
+    const renderSoc = (className, name, value, fresh, prefix = "") => {
+      const known = fresh && Number.isFinite(value);
+      const label = known ? jeepValue(value, "%") : "—";
+      const style = known ? className : `${className} jeepAccess-socStale`;
+      const reading = make("div", style, `${prefix}${label}`, vehicle);
+      reading.setAttribute("role", "img");
+      reading.title = `${name}: ${known ? label : "unknown"}`;
+      reading.setAttribute("aria-label", reading.title);
+    };
+    renderSoc("jeepAccess-soc", "Traction battery", this.status?.soc, evFresh);
+    renderSoc("jeepAccess-soc12v", "12V battery", this.status?.ibs3Soc, this.isFresh(timestamp, now), "12V ");
+
+    let plugState = "muted";
+    let plugLabel = "Plug status unknown";
+    if (evFresh && this.status?.pluggedIn === false) plugLabel = "Unplugged";
+    if (evFresh && this.status?.pluggedIn === true) {
+      const charge = this.status.chargingStatus;
+      plugLabel = JEEP_CHARGE_LABELS[charge] ? `Plugged in · ${JEEP_CHARGE_LABELS[charge]}` : "Plugged in";
+      if (charge === "CHARGING") plugState = "charging";
+      if (charge === "CHARGE_COMPLETE") plugState = "complete";
+    }
+    const plug = make("span", `jeepAccess-plug jeepAccess-plug-${plugState}`, "", diagram);
+    plug.setAttribute("role", "img");
+    plug.setAttribute("aria-label", plugLabel);
+    plug.title = plugLabel;
 
     const activeAlerts = [...this.alerts.values()].filter(alert => alert.active);
     if (this.readError || activeAlerts.length) {
       const panel = make("ul", "jeepAccess-alerts");
       if (this.readError) make("li", "jeepAccess-alert", "Jeep status update failed", panel);
       for (const alert of activeAlerts) {
-        if (this.isFresh(alert.timestamp, now)) {
+        if (this.isFresh(alert.timestamp, now, alert.tire ? this.config.tireStaleAfter : undefined)) {
           make("li", "jeepAccess-alert", alert.label, panel);
         } else if (alert.tire) {
-          const lastPressure = alert.psi === null ? "" : ` · last reading ${jeepValue(alert.psi, " PSI", 1)}`;
-          make("li", "jeepAccess-alert", `${alert.label} · stale (${jeepReportAge(alert.timestamp, now)})${lastPressure}`, panel);
+          make("li", "jeepAccess-alert", `${alert.label} · stale (${jeepReportAge(alert.timestamp, now)})`, panel);
         } else {
           make("li", "jeepAccess-unconfirmed", `${alert.label} · stale, unconfirmed`, panel);
         }
