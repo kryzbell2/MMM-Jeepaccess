@@ -6,8 +6,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { normalizeStatus } = require("./lib/status");
+const { updateBatteryHistory } = require("./lib/battery-history");
 
 const CREDENTIALS = process.env.MMM_JEEPACCESS_CREDENTIALS || path.join(os.homedir(), ".config", "mmm-jeepaccess", "credentials.json");
+const BATTERY_HISTORY = process.env.MMM_JEEPACCESS_12V_HISTORY === "1"
+  ? path.join(path.dirname(CREDENTIALS), "battery-12v-history.json") : null;
 const UCONNECT = process.env.MMM_JEEPACCESS_UCONNECT || path.join(os.homedir(), "jeep-api-venv", "bin", "uconnect");
 const MIN_POLL_MS = 10 * 60 * 1000; // Keep account traffic modest.
 const MAX_POLL_MS = 24 * 60 * 60 * 1000;
@@ -103,6 +106,13 @@ module.exports = NodeHelper.create({
           );
           if (!hasReport) throw new Error("Missing Jeep status report");
           const status = normalizeStatus(raw);
+          if (BATTERY_HISTORY) {
+            try {
+              status.battery12vTrend = updateBatteryHistory(BATTERY_HISTORY, status);
+            } catch {
+              console.warn("[MMM-Jeepaccess] Could not update private 12V history");
+            }
+          }
           this.publish(inst, { status });
         } catch (_) {
           this.publish(inst, { error: "Jeep returned an unexpected status payload" });
